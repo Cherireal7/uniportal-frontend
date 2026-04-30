@@ -1,209 +1,303 @@
-import { Question } from "../store/quizStore";
+import { useEffect, useState } from "react";
+import type { Question } from "../store/quizStore";
 import { useTelegram } from "../hooks/useTelegram";
+import { getQuestionOptions, getResolvedQuestionType, splitMatchingPair } from "../utils/questions";
 
 interface QuestionCardProps {
     question: Question;
     questionNumber: number;
     totalQuestions: number;
-    selectedOption: "a" | "b" | "c" | "d" | null;
-    showExplanation: boolean;
-    onSelect: (option: "a" | "b" | "c" | "d") => void;
-    // In simulation mode we don't reveal correct answer until end
+    selectedAnswer: string | null;
+    onSelect: (answer: string) => void;
     simulationMode?: boolean;
+    showQuestionType?: boolean;
 }
 
-const OPTIONS = ["a", "b", "c", "d"] as const;
-const OPTION_LABELS = ["A", "B", "C", "D"];
+const OPTION_LABELS: Record<string, string> = {
+    a: "A",
+    b: "B",
+    c: "C",
+    d: "D",
+    e: "E",
+};
 
 export default function QuestionCard({
-                                         question,
-                                         questionNumber,
-                                         totalQuestions,
-                                         selectedOption,
-                                         showExplanation,
-                                         onSelect,
-                                         simulationMode = false,
-                                     }: QuestionCardProps) {
+    question,
+    questionNumber,
+    totalQuestions,
+    selectedAnswer,
+    onSelect,
+    simulationMode = false,
+    showQuestionType = true,
+}: QuestionCardProps) {
     const { haptic } = useTelegram();
-
-    const getOptionText = (option: typeof OPTIONS[number]): string => {
-        const map: Record<typeof OPTIONS[number], string> = {
-            a: question.option_a,
-            b: question.option_b,
-            c: question.option_c,
-            d: question.option_d,
-        };
-        return map[option];
-    };
-
-    const getOptionStyle = (
-        option: typeof OPTIONS[number]
-    ): { border: string; bg: string; text: string; labelBg: string } => {
-        // Not answered yet
-        if (selectedOption === null) {
-            return {
-                border: "#E0E0E0",
-                bg: "#FFFFFF",
-                text: "#333333",
-                labelBg: "#F5F5F5",
-            };
-        }
-
-        // Simulation mode — just highlight selected, no right/wrong
-        if (simulationMode) {
-            if (option === selectedOption) {
-                return {
-                    border: "#0A1628",
-                    bg: "#F0F4FF",
-                    text: "#0A1628",
-                    labelBg: "#0A1628",
-                };
-            }
-            return {
-                border: "#E0E0E0",
-                bg: "#FFFFFF",
-                text: "#333333",
-                labelBg: "#F5F5F5",
-            };
-        }
-
-        // Practice mode — show correct / wrong
-        const isCorrect = option === question.correct_option;
-        const isSelected = option === selectedOption;
-
-        if (isCorrect) {
-            return {
-                border: "#4CAF50",
-                bg: "#E8F5E9",
-                text: "#1B5E20",
-                labelBg: "#4CAF50",
-            };
-        }
-        if (isSelected && !isCorrect) {
-            return {
-                border: "#F44336",
-                bg: "#FFEBEE",
-                text: "#B71C1C",
-                labelBg: "#F44336",
-            };
-        }
-        return {
-            border: "#E0E0E0",
-            bg: "#FFFFFF",
-            text: "#999999",
-            labelBg: "#F5F5F5",
-        };
-    };
-
-    const handleSelect = (option: typeof OPTIONS[number]) => {
-        if (selectedOption !== null) return; // Already answered
-        haptic.medium();
-        onSelect(option);
-    };
-
+    const [draftAnswer, setDraftAnswer] = useState(selectedAnswer ?? "");
+    const [showHint, setShowHint] = useState(false);
+    const optionEntries = getQuestionOptions(question);
+    const questionType = getResolvedQuestionType(question);
+    const hasSavedAnswer = hasMeaningfulAnswer(questionType, selectedAnswer);
     const progressPercent = ((questionNumber - 1) / totalQuestions) * 100;
+
+    useEffect(() => {
+        setDraftAnswer(selectedAnswer ?? "");
+        setShowHint(false);
+    }, [question.id]);
+
+    const handleSaveTextAnswer = () => {
+        const nextAnswer = draftAnswer.trim();
+        if (!nextAnswer) return;
+
+        haptic.medium();
+        onSelect(nextAnswer);
+    };
 
     return (
         <div className="flex flex-col gap-4">
-            {/* Progress */}
-            <div className="flex items-center justify-between mb-1">
-        <span className="text-xs text-[#999]">
-          Question {questionNumber} of {totalQuestions}
-        </span>
-                {!simulationMode && selectedOption && (
-                    <span
-                        className={`text-xs font-bold ${
-                            selectedOption === question.correct_option
-                                ? "text-[#4CAF50]"
-                                : "text-[#F44336]"
-                        }`}
-                    >
-            {selectedOption === question.correct_option ? "✓ Correct" : "✗ Wrong"}
-          </span>
+            <div className="mb-1 flex items-center justify-between">
+                <span className="rounded-full bg-[#F4F7FD] px-3 py-1.5 text-[11px] font-semibold text-[#60728F]">
+                    Question {questionNumber} of {totalQuestions}
+                </span>
+                {hasSavedAnswer && (
+                    <span className="rounded-full bg-[#EEF3FF] px-3 py-1.5 text-[11px] font-bold text-[#2D5BFF]">
+                        {questionType === "matching" ? "Ready to continue" : "Answer saved"}
+                    </span>
                 )}
             </div>
 
-            {/* Progress bar */}
-            <div className="h-1.5 bg-[#E0E0E0] rounded-full overflow-hidden">
+            <div className="h-2 overflow-hidden rounded-full bg-[rgba(31,53,91,0.08)]">
                 <div
-                    className="h-full bg-[#FFB400] rounded-full transition-all duration-300"
+                    className="h-full rounded-full bg-[#18253D] transition-all duration-200"
                     style={{ width: `${progressPercent}%` }}
                 />
             </div>
 
-            {/* Question */}
-            <div className="bg-white rounded-2xl p-5 shadow-[0_1px_8px_rgba(0,0,0,0.06)]">
-                <p className="text-base font-semibold text-[#1A1A1A] leading-relaxed">
+            <div className="app-sheet overflow-hidden p-5">
+                <div className="mb-4 flex items-start justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                        {showQuestionType && questionType && (
+                            <p className="app-section-label">
+                                {formatQuestionType(questionType)}
+                            </p>
+                        )}
+                        {question.difficulty && (
+                            <span className="rounded-full bg-[#FFF6DF] px-3 py-1.5 text-[11px] font-semibold capitalize text-[#B27614]">
+                                {question.difficulty}
+                            </span>
+                        )}
+                        {question.year_source && (
+                            <span className="rounded-full bg-[#F4F7FD] px-3 py-1.5 text-[11px] font-semibold text-[#60728F]">
+                                {question.year_source}
+                            </span>
+                        )}
+                    </div>
+                    {question.hint && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                haptic.light();
+                                setShowHint((current) => !current);
+                            }}
+                            className={`rounded-full px-3 py-1.5 text-[11px] font-bold transition-colors ${
+                                showHint
+                                    ? "bg-[#18253D] text-white"
+                                    : "bg-[#EEF3FF] text-[#2D5BFF]"
+                            }`}
+                        >
+                            {showHint ? "Hide hint" : "Show hint"}
+                        </button>
+                    )}
+                </div>
+
+                <p className="text-[1.02rem] font-semibold leading-relaxed text-[#1A1A1A]">
                     {question.text}
                 </p>
+
+                {question.hint && showHint && (
+                    <div className="mt-4 rounded-[20px] border border-[rgba(31,53,91,0.06)] bg-[rgba(244,247,252,0.92)] px-4 py-3">
+                        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#7F8CA5]">Hint</p>
+                        <p className="mt-2 text-sm leading-relaxed text-[#53627D]">{question.hint}</p>
+                    </div>
+                )}
             </div>
 
-            {/* Options */}
-            <div className="flex flex-col gap-2.5">
-                {OPTIONS.map((option, index) => {
-                    const style = getOptionStyle(option);
-                    const isAnswered = selectedOption !== null;
+            {(questionType === "mcq" || questionType === "true_false") && (
+                <div className="flex flex-col gap-3">
+                    {optionEntries.map(([option, label]) => {
+                        const style = getOptionStyle(option, selectedAnswer, simulationMode);
+                        const isSelected = option === selectedAnswer;
 
-                    return (
-                        <button
-                            key={option}
-                            onClick={() => handleSelect(option)}
-                            disabled={isAnswered}
-                            className="flex items-center gap-3 p-3.5 rounded-xl
-                         text-left transition-all duration-200
-                         active:scale-[0.98] disabled:cursor-default"
-                            style={{
-                                border: `2px solid ${style.border}`,
-                                backgroundColor: style.bg,
-                            }}
-                        >
-                            {/* Option label */}
-                            <span
-                                className="w-7 h-7 rounded-full flex items-center justify-center
-                           text-xs font-bold flex-shrink-0 transition-colors duration-200"
+                        return (
+                            <button
+                                type="button"
+                                key={option}
+                                onClick={() => {
+                                    haptic.medium();
+                                    onSelect(option);
+                                }}
+                                className="flex items-center gap-3 rounded-[22px] p-4 text-left transition-all duration-200 active:scale-[0.98]"
                                 style={{
-                                    backgroundColor:
-                                        isAnswered && !simulationMode
-                                            ? style.labelBg
-                                            : style.labelBg,
-                                    color:
-                                        isAnswered &&
-                                        !simulationMode &&
-                                        (option === question.correct_option ||
-                                            option === selectedOption)
-                                            ? "#FFFFFF"
-                                            : "#666666",
+                                    border: `1px solid ${style.border}`,
+                                    backgroundColor: style.bg,
                                 }}
                             >
-                {OPTION_LABELS[index]}
-              </span>
+                                <span
+                                    className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold transition-colors duration-200"
+                                    style={{
+                                        backgroundColor: style.labelBg,
+                                        color: isSelected ? "#FFFFFF" : "#53627D",
+                                    }}
+                                >
+                                    {OPTION_LABELS[option] ?? option.toUpperCase()}
+                                </span>
 
-                            {/* Option text */}
-                            <span
-                                className="text-sm font-medium flex-1"
-                                style={{ color: style.text }}
-                            >
-                {getOptionText(option)}
-              </span>
-                        </button>
-                    );
-                })}
-            </div>
+                                <span
+                                    className="flex-1 text-sm font-medium leading-relaxed"
+                                    style={{ color: style.text }}
+                                >
+                                    {label}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
 
-            {/* Explanation */}
-            {showExplanation && !simulationMode && question.explanation && (
-                <div
-                    className="bg-[#FFF8E1] border border-[#FFE082] rounded-xl
-                     p-4 animate-fade-in-up"
-                >
-                    <p className="text-xs font-bold text-[#F57F17] mb-1.5">
-                        💡 Explanation
-                    </p>
-                    <p className="text-sm text-[#555] leading-relaxed">
-                        {question.explanation}
-                    </p>
+            {questionType === "fill_blank" && (
+                <div className="app-sheet p-5">
+                    <input
+                        type="text"
+                        value={draftAnswer}
+                        onChange={(event) => {
+                            const nextValue = event.target.value;
+                            setDraftAnswer(nextValue);
+                            onSelect(nextValue);
+                        }}
+                        placeholder="Type your answer"
+                        className="app-input min-h-12"
+                    />
+                    <button
+                        type="button"
+                        onClick={handleSaveTextAnswer}
+                        className="mt-4 inline-flex min-h-11 items-center rounded-[18px] bg-[#18253D] px-5 py-3 text-sm font-semibold text-white"
+                    >
+                        {hasSavedAnswer ? "Update answer" : "Save answer"}
+                    </button>
+                </div>
+            )}
+
+            {questionType === "matching" && (
+                <div className="app-sheet p-5">
+                    <div className="space-y-3">
+                        {optionEntries.map(([option, label]) => {
+                            const pair = splitMatchingPair(label);
+
+                            return (
+                                <div
+                                    key={option}
+                                    className="rounded-[22px] border border-[rgba(31,53,91,0.08)] bg-[rgba(239,244,249,0.84)] px-4 py-4"
+                                >
+                                    <div className="flex items-start justify-between gap-4">
+                                        <div className="min-w-0">
+                                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#7F8CA5]">
+                                                Term
+                                            </p>
+                                            <p className="mt-2 text-sm font-semibold text-[#18253D]">
+                                                {pair.left}
+                                            </p>
+                                        </div>
+                                        <div className="min-w-0 text-right">
+                                            <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#7F8CA5]">
+                                                Match
+                                            </p>
+                                            <p className="mt-2 text-sm text-[#53627D]">
+                                                {pair.right || label}
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+
+                    <div className="mt-4 rounded-[18px] bg-[#F4F7FD] px-4 py-3 text-sm text-[#53627D]">
+                        This matching item is read-only. No answer is required before continuing.
+                    </div>
+                </div>
+            )}
+
+            {questionType === "essay" && (
+                <div className="app-sheet p-5">
+                    <textarea
+                        value={draftAnswer}
+                        onChange={(event) => {
+                            const nextValue = event.target.value;
+                            setDraftAnswer(nextValue);
+                            onSelect(nextValue);
+                        }}
+                        rows={6}
+                        placeholder="Write your answer"
+                        className="app-input min-h-[140px] resize-none"
+                    />
+                    <button
+                        type="button"
+                        onClick={handleSaveTextAnswer}
+                        className="mt-4 inline-flex min-h-11 items-center rounded-[18px] bg-[#18253D] px-5 py-3 text-sm font-semibold text-white"
+                    >
+                        {hasSavedAnswer ? "Update answer" : "Save answer"}
+                    </button>
                 </div>
             )}
         </div>
     );
+}
+
+function getOptionStyle(option: string, selectedAnswer: string | null, simulationMode: boolean) {
+    if (selectedAnswer === null) {
+        return {
+            border: "rgba(31, 53, 91, 0.08)",
+            bg: "rgba(239, 244, 249, 0.9)",
+            text: "#18253D",
+            labelBg: "rgba(224, 232, 241, 0.95)",
+        };
+    }
+
+    if (option === selectedAnswer) {
+        return {
+            border: "#0A1628",
+            bg: simulationMode ? "#DDE6F2" : "#E5ECF6",
+            text: "#0A1628",
+            labelBg: "#0A1628",
+        };
+    }
+
+    return {
+        border: "rgba(31, 53, 91, 0.08)",
+        bg: "rgba(239, 244, 249, 0.72)",
+        text: "#4D607F",
+        labelBg: "rgba(224, 232, 241, 0.95)",
+    };
+}
+
+function formatQuestionType(questionType: string) {
+    const labels: Record<string, string> = {
+        mcq: "Multiple choice",
+        true_false: "True or false",
+        fill_blank: "Fill in the blank",
+        matching: "Matching",
+        essay: "Essay",
+    };
+
+    return labels[questionType] ?? questionType;
+}
+
+function hasMeaningfulAnswer(questionType: string | undefined, selectedAnswer: string | null) {
+    if (questionType === "matching") {
+        return true;
+    }
+
+    if (questionType === "fill_blank" || questionType === "essay") {
+        return (selectedAnswer ?? "").trim().length > 0;
+    }
+
+    return selectedAnswer !== null;
 }

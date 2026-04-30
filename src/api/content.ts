@@ -1,7 +1,9 @@
 import client from "./client";
 import { Department, Course, Resource } from "../store/contentStore";
+import type { ProgramType } from "../utils/periods";
 
 const isDev = import.meta.env.DEV;
+const forceDevMocks = import.meta.env.VITE_FORCE_DEV_MOCKS === "true";
 
 // Lazily import mocks only in dev (tree-shaken out of production build)
 async function getMocks() {
@@ -12,6 +14,14 @@ async function getMocks() {
 // ── Departments ──────────────────────────────────────────────
 
 export const getDepartments = async (): Promise<Department[]> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force using mock departments");
+            return mocks.MOCK_DEPARTMENTS;
+        }
+    }
+
     try {
         const response = await client.get<Department[]>("/api/departments/");
         return response.data;
@@ -29,15 +39,49 @@ export const getDepartments = async (): Promise<Department[]> => {
 
 export const getCourses = async (
     departmentId: number,
+    program: ProgramType,
     year: number,
-    semester: number
+    period: number
 ): Promise<Course[]> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force using mock courses");
+            return mocks.MOCK_COURSES.filter(
+                (c) =>
+                    c.department === departmentId &&
+                    c.program === program &&
+                    c.year === year &&
+                    c.period === period
+            );
+        }
+    }
+
     try {
-        const response = await client.get<Course[]>(
+        const response = await client.get<Array<{
+            id: number;
+            course: {
+                id: number;
+                name: string;
+                code: string;
+                description?: string;
+            };
+            year: number;
+            period: number;
+            program: ProgramType;
+        }>>(
             `/api/departments/${departmentId}/courses/`,
-            { params: { year, semester } }
+            { params: { program, year, period } }
         );
-        return response.data;
+        return response.data.map((item) => ({
+            id: item.course.id,
+            name: item.course.name,
+            code: item.course.code,
+            department: departmentId,
+            program: item.program,
+            year: item.year,
+            period: item.period,
+        }));
     } catch (err) {
         const mocks = await getMocks();
         if (mocks) {
@@ -45,8 +89,9 @@ export const getCourses = async (
             return mocks.MOCK_COURSES.filter(
                 (c) =>
                     c.department === departmentId &&
+                    c.program === program &&
                     c.year === year &&
-                    c.semester === semester
+                    c.period === period
             );
         }
         throw err;
@@ -64,6 +109,22 @@ export const getResources = async (
     courseId: number,
     params?: ResourcesParams
 ): Promise<Resource[]> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force using mock resources");
+            let resources = mocks.MOCK_RESOURCES.filter((r) => r.course === courseId);
+            if (params?.type && params.type !== "All") {
+                resources = resources.filter((r) => r.file_type === params.type);
+            }
+            if (params?.search) {
+                const q = params.search.toLowerCase();
+                resources = resources.filter((r) => r.title.toLowerCase().includes(q));
+            }
+            return resources;
+        }
+    }
+
     try {
         const response = await client.get<Resource[]>(
             `/api/courses/${courseId}/resources/`,
@@ -91,6 +152,14 @@ export const getResources = async (
 export const getResourceDetail = async (
     resourceId: number
 ): Promise<Resource> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            const r = mocks.MOCK_RESOURCES.find((r) => r.id === resourceId);
+            if (r) return r;
+        }
+    }
+
     try {
         const response = await client.get<Resource>(
             `/api/resources/${resourceId}/`
@@ -110,21 +179,32 @@ export interface DownloadResponse {
     url: string;
     filename: string;
     expires_in: number;
+    watermark?: string;
 }
 
 export const requestDownload = async (
-    resourceId: number
+    resourceId: number,
+    watermark?: string
 ): Promise<DownloadResponse> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force mock download response");
+            return { url: "#", filename: `resource_${resourceId}.pdf`, expires_in: 300, watermark };
+        }
+    }
+
     try {
         const response = await client.post<DownloadResponse>(
-            `/api/resources/${resourceId}/download/`
+            `/api/resources/${resourceId}/download/`,
+            watermark ? { watermark } : undefined
         );
         return response.data;
     } catch (err) {
         const mocks = await getMocks();
         if (mocks) {
             console.info("[dev] Mock download response");
-            return { url: "#", filename: `resource_${resourceId}.pdf`, expires_in: 300 };
+            return { url: "#", filename: `resource_${resourceId}.pdf`, expires_in: 300, watermark };
         }
         throw err;
     }

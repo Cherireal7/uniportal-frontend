@@ -1,18 +1,28 @@
 import { create } from "zustand";
+import type { ProgramType } from "../utils/periods";
+
+export interface StudentPreferences {
+    department: number | null;
+    program: ProgramType | null;
+    year: number | null;
+    period: number | null;
+}
 
 export interface Student {
-    id: number;
+    id?: number;
     telegram_id: number;
+    name: string;
     first_name: string;
     last_name: string;
     username: string;
     preferred_department: number | null;
+    preferred_program: ProgramType | null;
     preferred_year: number | null;
-    preferred_semester: number | null;
+    preferred_period: number | null;
     onboarding_complete: boolean;
-    subscription_status: "free" | "premium";
+    is_premium: boolean;
     subscription_expiry: string | null;
-    downloads_today: number;
+    preferences: StudentPreferences;
 }
 
 interface AuthState {

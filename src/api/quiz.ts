@@ -1,45 +1,38 @@
 import client from "./client";
-import { Question, QuizAnswer, QuizResult, QuizMode } from "../store/quizStore";
+import {
+    AttemptSummary,
+    PracticeContentType,
+    Question,
+    QuizMode,
+} from "../store/quizStore";
+import type { ExitExamCategory } from "../utils/exitExams";
+import { getPracticeContentMeta } from "../utils/practice";
 
 const isDev = import.meta.env.DEV;
+const forceDevMocks = import.meta.env.VITE_FORCE_DEV_MOCKS === "true";
+const isLocalDevHost = typeof window !== "undefined" && ["localhost", "127.0.0.1"].includes(window.location.hostname);
 
 async function getMocks() {
     if (!isDev) return null;
     return import("./devMocks");
 }
 
-export interface QuestionsParams {
-    mode?: QuizMode;
-    limit?: number;
-    topic?: string;
-}
-
-export const getQuestions = async (
-    courseId: number,
-    params?: QuestionsParams
+export const getExamQuestions = async (
+    examPaperId: number,
+    mode: "practice" | "simulation" = "practice"
 ): Promise<Question[]> => {
-    try {
-        const response = await client.get<Question[]>(
-            `/api/courses/${courseId}/questions/`,
-            { params }
-        );
-        return response.data;
-    } catch (err) {
+    if (forceDevMocks) {
         const mocks = await getMocks();
         if (mocks) {
-            console.info("[dev] Using mock questions");
-            return mocks.getMockQuestions(courseId, params);
+            console.info("[dev] Force using mock exam questions");
+            return mocks.getMockExamQuestions(examPaperId);
         }
-        throw err;
     }
-};
 
-export const getExamQuestions = async (
-    examPaperId: number
-): Promise<Question[]> => {
     try {
         const response = await client.get<Question[]>(
-            `/api/exams/${examPaperId}/questions/`
+            `/api/exams/${examPaperId}/questions/`,
+            { params: { mode } }
         );
         return response.data;
     } catch (err) {
@@ -56,7 +49,8 @@ export interface ExamPaper {
     id: number;
     title: string;
     course: number;
-    exam_type: "final" | "exit";
+    exam_type: "quiz" | "final" | "exit";
+    exit_category?: ExitExamCategory | null;
     year: number;
     duration_minutes: number;
     total_questions: number;
@@ -64,13 +58,30 @@ export interface ExamPaper {
 }
 
 export interface ExamPapersParams {
-    type?: "final" | "exit";
+    type?: "quiz" | "final" | "exit";
     department?: number;
+    course?: number;
 }
 
 export const getExamPapers = async (
     params?: ExamPapersParams
 ): Promise<ExamPaper[]> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force using mock exam papers");
+            return mocks.MOCK_EXAM_PAPERS.filter((exam) => {
+                if (params?.type && exam.exam_type !== params.type) return false;
+                if (params?.course && exam.course !== params.course) return false;
+                if (params?.department) {
+                    const course = mocks.MOCK_COURSES.find((item) => item.id === exam.course);
+                    return course?.department === params.department;
+                }
+                return true;
+            });
+        }
+    }
+
     try {
         const response = await client.get<ExamPaper[]>("/api/exams/", { params });
         return response.data;
@@ -80,6 +91,7 @@ export const getExamPapers = async (
             console.info("[dev] Using mock exam papers");
             return mocks.MOCK_EXAM_PAPERS.filter((exam) => {
                 if (params?.type && exam.exam_type !== params.type) return false;
+                if (params?.course && exam.course !== params.course) return false;
                 if (params?.department) {
                     const course = mocks.MOCK_COURSES.find((item) => item.id === exam.course);
                     return course?.department === params.department;
@@ -91,31 +103,39 @@ export const getExamPapers = async (
     }
 };
 
+export const getCourseQuizzes = async (
+    courseId: number
+): Promise<ExamPaper[]> => {
+    return getExamPapers({ type: "quiz", course: courseId });
+};
+
+export const getCoursePracticePapers = async (
+    courseId: number,
+    practiceContentType: PracticeContentType
+): Promise<ExamPaper[]> => {
+    return getExamPapers({
+        type: getPracticeContentMeta(practiceContentType).apiExamType,
+        course: courseId,
+    });
+};
+
 export const getExitExams = async (
     departmentId: number
 ): Promise<ExamPaper[]> => {
-    try {
-        const response = await client.get<ExamPaper[]>("/api/exit-exams/", {
-            params: { department: departmentId },
-        });
-        return response.data;
-    } catch (err) {
-        const mocks = await getMocks();
-        if (mocks) {
-            console.info("[dev] Using mock exit exams");
-            return mocks.MOCK_EXAM_PAPERS.filter((exam) => {
-                if (exam.exam_type !== "exit") return false;
-                const course = mocks.MOCK_COURSES.find((item) => item.id === exam.course);
-                return course?.department === departmentId;
-            });
-        }
-        throw err;
-    }
+    return getExamPapers({ type: "exit", department: departmentId });
 };
 
 export const getExitExamTopics = async (
     departmentId: number
 ): Promise<{ topic: string; count: number }[]> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force using mock exit exam topics");
+            return mocks.getMockExitExamTopics(departmentId);
+        }
+    }
+
     try {
         const response = await client.get("/api/exit-exams/topics/", {
             params: { department: departmentId },
@@ -132,43 +152,91 @@ export const getExitExamTopics = async (
 };
 
 export interface SubmitAttemptPayload {
-    course_id?: number;
-    exam_paper_id?: number;
-    answers: QuizAnswer[];
+    exam_paper?: number;
+    answers: Record<string, string>;
     mode: QuizMode;
 }
 
-export interface AttemptResponse {
-    score: number;
-    total: number;
-    percentage: number;
-    results: QuizResult[];
-}
+export interface AttemptResponse extends AttemptSummary {}
 
 export const submitAttempt = async (
     payload: SubmitAttemptPayload
 ): Promise<AttemptResponse> => {
+    const requestPayload = {
+        exam_paper_id: payload.exam_paper,
+        mode: payload.mode,
+        answers: Object.entries(payload.answers).map(([questionId, selected]) => ({
+            question_id: Number(questionId),
+            selected_option: selected,
+        })),
+    };
+
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force evaluating mock attempt");
+            const questions = payload.exam_paper
+                ? mocks.getMockExamQuestions(payload.exam_paper)
+                : [];
+            return mocks.evaluateMockAttempt(questions, requestPayload.answers, payload.mode);
+        }
+    }
+
     try {
         const response = await client.post<AttemptResponse>(
             "/api/quiz/attempts/",
-            payload
+            requestPayload
         );
         return response.data;
     } catch (err) {
         const mocks = await getMocks();
         if (mocks) {
             console.info("[dev] Evaluating mock attempt");
-            const questions = payload.exam_paper_id
-                ? mocks.getMockExamQuestions(payload.exam_paper_id)
-                : mocks.getMockQuestions(payload.course_id ?? 0, { limit: payload.answers.length || undefined });
+            const questions = payload.exam_paper
+                ? mocks.getMockExamQuestions(payload.exam_paper)
+                : [];
+            return mocks.evaluateMockAttempt(questions, requestPayload.answers, payload.mode);
+        }
+        throw err;
+    }
+};
 
-            return mocks.evaluateMockAttempt(questions, payload.answers, payload.mode);
+export const getExitExamTopicQuestions = async (
+    departmentId: number,
+    topic: string
+): Promise<Question[]> => {
+    if (forceDevMocks) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Force using mock exit exam topic questions");
+            return mocks.getMockExitExamTopicQuestions(departmentId, topic);
+        }
+    }
+
+    try {
+        const response = await client.get<Question[]>("/api/exit-exams/topics/questions/", {
+            params: { department: departmentId, topic },
+        });
+        return response.data;
+    } catch (err) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Using mock exit exam topic questions");
+            return mocks.getMockExitExamTopicQuestions(departmentId, topic);
         }
         throw err;
     }
 };
 
 export const getMyAttempts = async () => {
+    if (forceDevMocks || (isDev && isLocalDevHost)) {
+        console.info("[dev] Using mock attempts");
+        return [
+            { id: 1, score: 7, total: 10, mode: "practice", created_at: "2026-03-01T09:20:00Z" },
+            { id: 2, score: 5, total: 6, mode: "simulation", created_at: "2026-03-10T14:10:00Z" },
+        ];
+    }
+
     try {
         const response = await client.get("/api/quiz/attempts/");
         return response.data;
@@ -199,6 +267,14 @@ export interface Performance {
 }
 
 export const getMyPerformance = async (): Promise<Performance> => {
+    if (forceDevMocks || (isDev && isLocalDevHost)) {
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Using mock performance");
+            return mocks.MOCK_PERFORMANCE;
+        }
+    }
+
     try {
         const response = await client.get<Performance>(
             "/api/students/me/performance/"
@@ -223,9 +299,23 @@ export interface Plan {
 }
 
 export interface PaymentInstructions {
-    instructions: string;
     reference: string;
+    plan: string;
+    amount: number;
+    days: number;
+    status: "pending" | "approved" | "rejected";
     note: string;
+    instructions?: string;
+    payment_options: {
+        telebirr?: {
+            number: string;
+            name: string;
+        };
+        cbe?: {
+            account: string;
+            name: string;
+        };
+    };
 }
 
 export const getPlans = async (): Promise<Plan[]> => {
@@ -243,12 +333,18 @@ export const getPlans = async (): Promise<Plan[]> => {
 };
 
 export const requestSubscription = async (
-    planId: string
+    planId: string,
+    paymentMethod: "telebirr" | "cbe",
+    paidFrom: string
 ): Promise<PaymentInstructions> => {
     try {
         const response = await client.post<PaymentInstructions>(
             "/api/subscription/request/",
-            { plan: planId }
+            {
+                plan: planId,
+                payment_method: paymentMethod,
+                paid_from: paidFrom,
+            }
         );
         return response.data;
     } catch (err) {
@@ -259,6 +355,24 @@ export const requestSubscription = async (
                 ...mocks.MOCK_PAYMENT_INSTRUCTIONS,
                 reference: `${mocks.MOCK_PAYMENT_INSTRUCTIONS.reference}-${planId.toUpperCase()}`,
             };
+        }
+        throw err;
+    }
+};
+
+export const getSubscriptionRequest = async (): Promise<PaymentInstructions | null> => {
+    try {
+        const response = await client.get<PaymentInstructions>("/api/subscription/request/");
+        return response.data;
+    } catch (err) {
+        if (typeof err === "object" && err !== null && "status" in err && err.status === 404) {
+            return null;
+        }
+
+        const mocks = await getMocks();
+        if (mocks) {
+            console.info("[dev] Using mock pending subscription request");
+            return null;
         }
         throw err;
     }
